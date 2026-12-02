@@ -101,9 +101,9 @@ class ES(Inverter):
             * (-1 if read_byte(data, 80) == 2 else 1),
             "On-grid Export Power",
             "W",
-            Kind.AC,
+            Kind.GRID,
         ),
-        Frequency("fgrid", 40, "On-grid Frequency", Kind.AC),
+        Frequency("fgrid", 40, "On-grid Frequency", Kind.GRID),
         Byte("grid_mode", 42, "Work Mode code", "", Kind.GRID),
         Enum("grid_mode_label", 42, WORK_MODES_ES, "Work Mode", Kind.GRID),
         Voltage("vload", 43, "Back-up Voltage", Kind.UPS),  # modbus 0x51b
@@ -147,10 +147,10 @@ class ES(Inverter):
         # Voltage("vpv3", 101, "PV3 Voltage", Kind.PV),  # modbus 0x500
         # Current("ipv3", 103, "PV3 Current", Kind.PV),
         # Byte("pv3_mode", 104, "PV1 Mode", "", Kind.PV),
-        # Voltage("vgrid_uo", 105, "On-grid Uo Voltage", Kind.AC),
-        # Current("igrid_uo", 107, "On-grid Uo Current", Kind.AC),
-        # Voltage("vgrid_wo", 109, "On-grid Wo Voltage", Kind.AC),
-        # Current("igrid_wo", 111, "On-grid Wo Current", Kind.AC),
+        # Voltage("vgrid_uo", 105, "On-grid Uo Voltage", Kind.GRID),
+        # Current("igrid_uo", 107, "On-grid Uo Current", Kind.GRID),
+        # Voltage("vgrid_wo", 109, "On-grid Wo Voltage", Kind.GRID),
+        # Current("igrid_wo", 111, "On-grid Wo Current", Kind.GRID),
         # Energy4("e_bat_charge_total", 113, "Total Battery Charge", Kind.BAT),
         # Energy4("e_bat_discharge_total", 117, "Total Battery Discharge", Kind.BAT),
         # ppv1 + ppv2 + pbattery - pgrid
@@ -369,10 +369,26 @@ class ES(Inverter):
                 await self._read_from_socket(
                     self._write_multi_command(setting.offset, raw_value)
                 )
+            elif self._needs_single_register_writes():
+                await self._write_aa55_registers(setting.offset, raw_value)
             else:
                 await self._read_from_socket(
                     Aa55WriteMultiCommand(setting.offset, raw_value)
                 )
+
+    def _needs_single_register_writes(self) -> bool:
+        """BP-series inverters reject AA55 multi-register writes."""
+        return "BPS" in self.serial_number or "BPU" in self.serial_number
+
+    async def _write_aa55_registers(self, offset: int, raw_value: bytes) -> None:
+        """Write consecutive AA55 registers individually."""
+        for i in range(0, len(raw_value), 2):
+            register_value = int.from_bytes(
+                raw_value[i : i + 2], byteorder="big", signed=False
+            )
+            await self._read_from_socket(
+                Aa55WriteCommand(offset + i // 2, register_value)
+            )
 
     async def read_settings_data(self) -> dict[str, Any]:
         response = await self._read_from_socket(self._READ_DEVICE_SETTINGS_DATA)
